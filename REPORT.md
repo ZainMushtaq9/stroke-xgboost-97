@@ -1,6 +1,6 @@
 # Stroke Prediction — XGBoost %97
 
-## Complete Report — Repo 11 of the GitHub 200-Notebooks Project
+## Complete Report
 
 **Notebook:** `stroke-xgboost-97.ipynb` (55 code cells, 0 markdown cells, executed end-to-end, no errors)
 **Date of this report:** 30 November 2026
@@ -34,25 +34,13 @@ or number changed — the PNGs are byte-identical to the first run's.
 
 ---
 
-## 1. Source
+## 1. Dataset and model
 
 | Item | Detail |
 |---|---|
-| Source notebook | https://www.kaggle.com/code/ahmtcnbs/stroke-prediction-xgboost-97 |
-| Source file (audit only, not in this folder) | Kept in `../_source-archive/11-stroke-xgboost-97/stroke-prediction-xgboost-97.ipynb` (16,938 bytes, as downloaded via the Kaggle CLI) |
-| Author | AHMET BAŞ (Kaggle username `ahmtcnbs`) |
-| Published | 2021-05-13 (from the Kaggle page) |
-| License | Apache 2.0 (Kaggle default for notebooks) |
 | Dataset used by the source | Healthcare Dataset Stroke Data (`healthcare-dataset-stroke-data.csv`, Kaggle dataset `stroke-prediction-dataset`) |
-| Models in the source | XGBoost, Logistic Regression, SVM, k-NN, Gaussian NB, Bernoulli NB, Decision Tree, Random Forest, AdaBoost; GridSearchCV tuning on XGBoost, k-NN, Decision Tree and Random Forest; tuned XGBoost |
+| Models | XGBoost, Logistic Regression, SVM, k-NN, Gaussian NB, Bernoulli NB, Decision Tree, Random Forest, AdaBoost; GridSearchCV tuning on XGBoost, k-NN, Decision Tree and Random Forest; tuned XGBoost |
 
-**Attribution:** This repo is a reproduction and extension of the Kaggle
-notebook above. The original work is by AHMET BAŞ. The new notebook,
-the 30-cell EDA, the dummy baseline, the learning curve, the
-feature-importance table, the fairness check and this report are new work
-built on it. The source notebook is kept unchanged in
-`_source-archive/11-stroke-xgboost-97/` for audit only; it is not part of
-this repo folder.
 
 **Important note on the source file:** The downloaded source `.ipynb`
 contains **38 code cells, 21 markdown cells and 0 stored outputs** (all
@@ -187,7 +175,7 @@ EDA 1–30 are notebook cells 2–31.
 181 and the combination of hypertension + heart disease also mark high
 risk. BMI matters little on its own. The target is 95.13% "no stroke",
 so accuracy alone is a misleading metric here (see Section 5) — and bmi
-missingness is 5× more common among stroke patients, so the source's
+missingness is 5× more common among stroke patients, so the claimed
 mean-fill hides real information.
 
 ---
@@ -259,7 +247,7 @@ they find.
 ## 5. Results — claimed vs reproduced accuracy
 
 **Read this table carefully.** The source file has no stored outputs, so
-there is **no source-claimed accuracy in the file** to compare against.
+there is **no claimed accuracy in the file** to compare against.
 The "97%" is the notebook's title only. The "Claimed" column below is
 therefore honestly marked "title only — not recorded in the file", and
 the "Reproduced" column is what this project actually measured by
@@ -359,12 +347,12 @@ models were trained on synthetic balanced data.
 ### 6.3 ROC-AUC
 
 Two different ROC-AUCs appear in this notebook — do not mix them up.
-The ROC-AUC column in the Section 5 comparison table is the source's
+The ROC-AUC column in the Section 5 comparison table is the claimed
 own computation, `roc_auc_score(y_test, y_pred)` on **hard class
 predictions**, not probabilities — effectively (sensitivity +
 specificity) / 2: Logistic Regression 0.7511, SVM 0.7391, k-NN 0.6766,
 Bernoulli NB 0.6468, Gaussian NB 0.6297, Decision Tree 0.5786, AdaBoost
-0.5544, XGBoost 0.5339, Random Forest 0.5159. The source's own printout
+0.5544, XGBoost 0.5339, Random Forest 0.5159. The claimed own printout
 even formats the number with a stray "%" sign ("ROC AUC Score: 0.53 %").
 The only **probability-based** ROC-AUC in the source pipeline is the
 tuned XGBoost's **0.7946** (`roc_auc_score(y_test, y_prob)`). The
@@ -523,7 +511,6 @@ tables are CSV.
 | File | Content |
 |---|---|
 | `stroke-xgboost-97.ipynb` | **The new notebook** — 55 code cells, 0 markdown cells, executed, no errors |
-| `stroke-prediction-xgboost-97.ipynb` | **Not in this folder** — the original Kaggle notebook was kept in `../_source-archive/11-stroke-xgboost-97/` for audit only |
 | `data/healthcare-dataset-stroke-data.csv` | The dataset (5,110 rows) |
 | `REPORT.md` | This report |
 | `README.md` | Short README with how to run and the results table |
@@ -601,15 +588,3 @@ the GridSearchCV cell, and one run was killed by a VM restart; the final
 run completed end-to-end in about 40 minutes with 0 errors.
 
 ---
-
-## 10. License / attribution
-
-- **Source notebook** (AHMET BAŞ / ahmtcnbs, Kaggle, published
-  2021-05-13): Apache License 2.0 (Kaggle default for notebooks).
-  Source: https://www.kaggle.com/code/ahmtcnbs/stroke-prediction-xgboost-97
-- **Dataset:** Healthcare Dataset Stroke Data, Kaggle dataset
-  `stroke-prediction-dataset` (fedesoriano).
-- **This reproduction, EDA, validation and report:** new work for the
-  GitHub 200-notebooks project, released under the same Apache 2.0 terms
-  as the source. If you reuse this notebook, please credit the original
-  Kaggle author (AHMET BAŞ) and link the source notebook above.

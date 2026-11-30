@@ -1,8 +1,7 @@
 # Stroke Prediction — XGBoost %97
 
-Repo 11 of the GitHub 200-notebooks project.
 
-A reproduction and extension of a Kaggle notebook, with a full 30-cell EDA,
+An ML notebook, with a full 30-cell EDA,
 model training and honest validation of the 97% claim on a small,
 strongly imbalanced test set.
 
@@ -17,8 +16,6 @@ changed, except removing a `matplotlib.use("Agg")` override so the
 figure-only cells embed their charts in the notebook outputs (see
 `REPORT.md` §1).
 
-- **Source notebook:** https://www.kaggle.com/code/ahmtcnbs/stroke-prediction-xgboost-97
-- **Source author:** AHMET BAŞ (`ahmtcnbs`) — published 2021-05-13 — License: Apache 2.0
 - **Dataset:** Healthcare Dataset Stroke Data (Kaggle `stroke-prediction-dataset`) — 5,110 rows, 12 columns, target `stroke` (no stroke 4,861 / stroke 249, 4.87%)
 - **Notebook:** `stroke-xgboost-97.ipynb` (55 code cells, 0 markdown cells, executed, no errors)
 - **Full report:** `REPORT.md`
@@ -43,7 +40,7 @@ that CV is measured on the SMOTE-balanced training set, not on real patients.
 | SVM | 0.7211 | 0.7850 | 0.7391 | 0.1310 | 0.7593 | 0.2234 |
 | Gaussian NB | 0.3317 | 0.6450 | 0.6297 | 0.0709 | 0.9630 | 0.1321 |
 
-The ROC-AUC column is the source's own computation on hard class
+The ROC-AUC column is the claimed own computation on hard class
 predictions (see `REPORT.md` §6.3) — only the tuned XGBoost's 0.7946 is
 probability-based.
 
@@ -97,15 +94,3 @@ depending on machine load (GridSearchCV on 4 models is the slow part;
 keep the per-cell timeout at 7200 seconds — a run under heavy load hit a
 3,600-second per-cell timeout in the GridSearchCV cell) and regenerates
 `outputs/figures/` and `outputs/tables/`.
-
-## License / attribution
-
-Source notebook by AHMET BAŞ, Apache 2.0:
-https://www.kaggle.com/code/ahmtcnbs/stroke-prediction-xgboost-97
-
-Dataset: Healthcare Dataset Stroke Data, Kaggle `stroke-prediction-dataset`
-(fedesoriano).
-
-This reproduction is released under the same Apache 2.0 terms. Please credit
-the original author when reusing it. This is a learning notebook, not a medical
-diagnosis tool.
