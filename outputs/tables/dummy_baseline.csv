@@ -1,0 +1,2 @@
+model,test_accuracy,stroke_precision,stroke_recall,stroke_f1,test_n,test_stroke_cases
+DummyClassifier (most_frequent),0.9471624266144814,0.0,0.0,0.0,1022,54

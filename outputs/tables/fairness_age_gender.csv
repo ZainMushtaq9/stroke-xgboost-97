@@ -1,0 +1,5 @@
+group,n,stroke_cases,accuracy,stroke_recall,stroke_precision
+age < 65,829,24,0.971,0.0417,0.5
+age >= 65,193,30,0.8342,0.1,0.375
+gender Female,589,32,0.944,0.0312,0.3333
+gender Male,433,22,0.9469,0.1364,0.4286

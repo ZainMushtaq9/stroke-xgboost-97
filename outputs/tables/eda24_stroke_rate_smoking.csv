@@ -1,0 +1,5 @@
+smoking_status,n,stroke_cases,stroke_rate
+Unknown,1544,47,0.0304
+formerly smoked,885,70,0.0791
+never smoked,1892,90,0.0476
+smokes,789,42,0.0532

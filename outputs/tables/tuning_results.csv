@@ -1,0 +1,5 @@
+model,best_cv_accuracy,best_params
+XGBClassifier,0.969701284687045,"{'eval_metric': 'error', 'learning_rate': 0.1}"
+KNeighborsClassifier,0.9071393685794522,"{'metric': 'manhattan', 'n_neighbors': 5}"
+DecisionTreeClassifier,0.951970920466883,"{'criterion': 'entropy', 'random_state': 0}"
+RandomForestClassifier,0.9722691737809004,"{'criterion': 'entropy', 'n_estimators': 100, 'random_state': 0}"

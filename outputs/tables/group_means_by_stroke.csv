@@ -1,0 +1,6 @@
+,no_stroke_mean,stroke_mean,difference
+age,41.97,67.73,25.76
+hypertension,0.09,0.27,0.18
+heart_disease,0.05,0.19,0.14
+avg_glucose_level,104.8,132.54,27.74
+bmi,28.82,30.47,1.65

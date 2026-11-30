@@ -1,0 +1,5 @@
+bmi,n,stroke_cases,stroke_rate
+underweight,349,1,0.0029
+normal,1258,37,0.0294
+overweight,1409,75,0.0532
+obese,1893,96,0.0507
