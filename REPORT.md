@@ -1,492 +1,202 @@
-# Stroke Prediction — XGBoost %97
-## Complete Report
-**Notebook:** `stroke-xgboost-97.ipynb` (55 code cells, 0 markdown cells, executed end-to-end, no errors)
-**Date of this report:** 30 November 2026
-**Seed used everywhere:** 0 (`RANDOM_SEED = 0`; SMOTE `random_state=2`; GridSearchCV 10-fold)
-**What changed in this rebuild (29–30 November 2026):**
-training and results are identical to the checked baseline — same split
-(80/20, seed 0, **not** stratified, ), same preprocessing
-(BMI filled with the mean, LabelEncoder on the 5 categorical columns,
-ColumnTransformer one-hot on columns [0, 5, 9]), same SMOTE on the training
-set only (`random_state=2`), same 9 models, same GridSearchCV tuning on
-4 models, same tuned XGBoost. Only the variable names were renamed
-consistently throughout the notebook, 30 EDA cells (EDA 1–30) were added,
-and a dummy/majority baseline, a learning curve, a feature-importance
-table and a fairness check by age and sex were added. No new models were
-added and nothing in the training pipeline was changed.
-**No-markdown rebuild (29 November 2026, user rule):** the notebook is
-55 code cells only (0 markdown cells), each EDA code cell starting with a
-short `print("EDA N")` line.
-**Environment/output fix (not a pipeline change):** the rebuilt notebook
-as first written set `matplotlib.use("Agg")`, which makes `plt.show()`
-produce no embedded figure, so the 5 figure-only cells (model comparison,
-confusion matrices, ROC curves, tuned XGBoost confusion matrix and ROC
-curve) executed with **no stored output** even though the PNG files were
-saved. The Agg override was removed so the inline backend embeds the
-figures, and a one-line `print("saved ...")` was added to each of those
-5 cells so every code cell has a visible output. No figure, model, split
-or number changed — the PNGs are byte-identical to the first run's.
----
-## 1. Dataset and model
-| Item | Detail |
+# Stroke Prediction from Healthcare Records: Ranking by Average Precision and Calibrated Probabilities
+
+## 1. Title
+
+Stroke Prediction from Healthcare Records: Ranking by Average Precision, Tuning Thresholds Out-of-Fold, and Calibrating the Probabilities
+
+## 2. Abstract
+
+This project predicts stroke from 10 healthcare-record fields — 5,110 patients, only 249 strokes (4.87%). The class balance dominates the analysis: Random Forest scores 0.9491 accuracy while catching zero strokes, and kNN scores 0.9442 with the same zero recall. Five models are therefore ranked by average precision, not accuracy, and validated with 5-fold cross-validation.
+
+The best model by average precision is class-weighted logistic regression: test accuracy **0.7681**, stroke recall **0.82**, ROC-AUC 0.8473, average precision **0.2507**. Its tuned threshold (0.85, chosen on training out-of-fold predictions) trades recall for precision: accuracy 0.9247, recall 0.36, F1 0.3186. The tuned XGBoost reaches the best test F1, 0.3386. A Platt-calibrated version of the logistic model cuts the Brier score from 0.1586 to **0.0411**, and its reliability table shows predicted probabilities tracking observed stroke rates closely. The final live demo is **2/3 correct** — test row #33, a real stroke patient with predicted probability 0.830, is called "no stroke" because the tuned threshold is 0.85 — and that miss is reported exactly, not smoothed over.
+
+## 3. Gap
+
+Two habits make most stroke notebooks on this file misleading. First, ranking by accuracy: Random Forest (0.9491) and kNN (0.9442) would "win" while catching no strokes at all. The accuracy ranking and the average-precision ranking disagree, and the accuracy ranking is the wrong one. Second, missing BMI is usually dropped or filled before the split — but the 201 patients without a BMI value have a stroke rate of 0.199, against 0.043 for patients with one. Deleting those rows deletes the highest-risk group in the data; filling BMI with the global mean before the split leaks.
+
+What was missing was a notebook that ranks by average precision, treats missing BMI as information (a flag, filled inside the pipeline), and calibrates the probabilities — because a screening score whose "20%" means 20% is more useful than a sharper-looking uncalibrated one.
+
+## 4. Innovation
+
+- **Two rankings, printed side by side.** The same five models are ranked by average precision (logistic regression first, 0.2439 CV) and by accuracy (Random Forest first, 0.9511 CV) — with the explicit note that if the two rankings disagree, accuracy was ranking the majority class.
+- **Missing BMI as a feature.** `bmi_was_missing` is added as a flag, and BMI itself is filled by the median imputer *inside* the pipeline, fitted on training rows only — the test set never shapes the fill value.
+- **Out-of-fold threshold tuning.** Thresholds are chosen on 5-fold training out-of-fold predictions only (logistic regression 0.85, XGBoost 0.60) and scored once on the test set.
+- **Calibration with a reliability table.** Platt (sigmoid) calibration of the best model cuts the Brier score from 0.1586 to 0.0411, and the reliability table shows mean predicted vs observed rates per bin (for example 0.138 predicted vs 0.198 observed in the 0.1–0.2 bin).
+- **A rejected tuning.** XGBoost `scale_pos_weight` 5/10/19 was tried; the best (5, CV AP 0.2262) did not clearly beat logistic regression's 0.2439, so it was not adopted.
+- **Engineered features.** `bmi_was_missing`, `vascular_risk_count` (stroke rate 0.013 at count 0 → 0.259 at count 4), `glucose_x_bmi` and an ordered `age_band`.
+
+## 5. Methodology
+
+1. **Load** the local file `healthcare-dataset-stroke-data.csv` (5,110 rows × 12 columns).
+2. **Target:** `stroke` becomes `target`; the `id` column is dropped. Target: 249 strokes (4.87%), 4,861 no stroke.
+3. **Explore:** descriptive statistics, exact duplicates (0), missing values (BMI missing in 201 rows), and the stroke rate for patients with vs without a BMI value (0.199 vs 0.043).
+4. **Engineer** four features: `bmi_was_missing`, `vascular_risk_count`, `glucose_x_bmi`, `age_band`. Total features: 14.
+5. **Split** stratified 80/20 with `random_state=42`: train 4,088 rows, test 1,022 rows (50 strokes, 31 test rows with missing BMI).
+6. **Preprocess** inside each pipeline: median imputation + standard scaling for numeric columns, most-frequent imputation + one-hot encoding for categorical columns.
+7. **Train** five models: class-weighted logistic regression, kNN (k=5), class-weighted Random Forest, XGBoost (scale_pos_weight set from the training balance) and class-weighted LightGBM.
+8. **Validate** with 5-fold stratified cross-validation on the training data only, scoring accuracy, ROC-AUC, average precision and recall.
+9. **Tune thresholds** for logistic regression and XGBoost on training out-of-fold predictions, then score the chosen thresholds once on the test set.
+10. **Try** XGBoost `scale_pos_weight` 5/10/19 under the rule that it must clearly beat the best CV average precision (0.2439); reject if it does not.
+11. **Calibrate** the best model with Platt scaling (3-fold), report Brier scores before/after and a reliability table.
+12. **Evaluate** on the test set: accuracy, precision, recall, F1, ROC-AUC, average precision, classification report, calibration plot, confusion matrices and feature importance. All metrics are saved to `results_summary.csv`.
+
+## 6. Dataset
+
+The data are the healthcare stroke file `healthcare-dataset-stroke-data.csv` — 5,110 patients, 10 record fields plus the stroke target — factual provenance only; no external notebook or author is referenced here.
+
+| Item | Value |
 |---|---|
-| Dataset used | Healthcare Dataset Stroke Data (`healthcare-dataset-stroke-data.csv`, dataset `stroke-prediction-dataset`) |
-| Models | XGBoost, Logistic Regression, SVM, k-NN, Gaussian NB, Bernoulli NB, Decision Tree, Random Forest, AdaBoost; GridSearchCV tuning on XGBoost, k-NN, Decision Tree and Random Forest; tuned XGBoost |
-**Important note on the file:** The downloaded source `.ipynb`
-contains **38 code cells, 21 markdown cells and 0 stored outputs** (all
-execution counts are empty). That means **no accuracy, precision, recall
-number written in the file to copy. The "97%" exists only in the
-notebook's **title** ("Stroke Prediction - XGBoost %97"), with no number
-in the code or its (empty) outputs to support it. Section 5 therefore
-lists the claim as "title only, not recorded in the file" and
-compares it with the numbers produced by running the code. Nothing in
-this report is copied from a claim that does not exist in the file.
-What the code does (by cell number in the downloaded file):
-- **Cells 2–12:** imports, load the CSV, `info()`, missing-value counts,
-a missingness chart, fill BMI missing values with the mean, `describe()`.
-- **Cells 15–35:** correlation heatmap, count plots (gender, married,
-work type, residence, smoking, stroke), distribution plots, scatter
-plots, violin plot, pair plot.
-- **Cells 37–48:** `head()`, LabelEncoder on the categorical columns,
-`x = df.iloc[:, 1:-1]`, `y = df.iloc[:, -1]`, ColumnTransformer
-one-hot on columns [0, 5, 9], 80/20 train/test split (seed 0), SMOTE
-on the training set (`random_state=2`).
-- **Cells 50–53:** 9 models, each scored with accuracy, 10-fold CV mean
-accuracy, standard deviation, ROC-AUC, precision, recall and F1;
-model-comparison bar chart.
-- **Cells 55–57:** GridSearchCV (10-fold, accuracy) on XGBoost, k-NN,
-Decision Tree and Random Forest; tuned XGBoost
-(`eval_metric="error", learning_rate=0.1`) refit and evaluated.
----
-## 2. Dataset
-| Item | Detail |
-|---|---|
-| Dataset | Healthcare Dataset Stroke Data |
-| dataset | `stroke-prediction-dataset` (fedesoriano) |
-| Local copy in this repo | `data/healthcare-dataset-stroke-data.csv` (5,110 rows) |
-| Rows | **5,110** |
-| Columns | **12** — id, gender, age, hypertension, heart_disease, ever_married, work_type, Residence_type, avg_glucose_level, bmi, smoking_status, stroke (target) |
-| Target | `stroke`: 0 = no stroke, 1 = stroke. **No stroke: 4,861 (95.13%)**; **stroke: 249 (4.87%)**. The data is strongly imbalanced — fewer than 1 in 20 patients had a stroke. |
-| Duplicated rows | **0** exact duplicates; id is unique for all 5,110 rows |
-| Literal missing values (NaN) | **bmi: 201 (3.93%)** — the only column with missing values. Missingness is not random: bmi is missing for **40 of 249 stroke patients (16.06%)** but only 161 of 4,861 non-stroke patients (3.31%). Filling it with the mean (as the does) erases a signal that is itself predictive — see Section 8. |
-Descriptive statistics (full table: `outputs/tables/dataset_summary.csv`):
-| Column | Mean | Std | Min | 25% | Median | 75% | Max |
-|---|---|---|---|---|---|---|---|
-| age | 43.23 | 22.61 | 0.08 | 25.0 | 45.0 | 61.0 | 82.0 |
-| hypertension | 0.097 | 0.297 | 0 | 0 | 0 | 0 | 1 |
-| heart_disease | 0.054 | 0.226 | 0 | 0 | 0 | 0 | 1 |
-| avg_glucose_level | 106.15 | 45.28 | 55.12 | 77.25 | 91.88 | 114.09 | 271.74 |
-| bmi (n=4,909) | 28.89 | 7.85 | 10.3 | 23.5 | 28.1 | 33.1 | 97.6 |
-Categorical levels: gender Female 2,994 / Male 2,115 / Other 1;
-ever_married Yes 3,353 / No 1,757; work_type Private 2,925 /
-Self-employed 819 / Govt_job 657 / children 687 / Never_worked 22;
-Residence_type Urban 2,596 / Rural 2,514; smoking_status never smoked
-1,892 / Unknown 1,544 / formerly smoked 885 / smokes 789.
-### Encoding
-LabelEncoder (alphabetical order) on the 5 categorical columns, exactly
- — gender Female = 0, Male = 1, Other = 2; ever_married
-No = 0, Yes = 1; work_type Govt_job = 0, Never_worked = 1, Private = 2,
-Self-employed = 3, children = 4; Residence_type Rural = 0, Urban = 1;
-smoking_status Unknown = 0, formerly smoked = 1, never smoked = 2,
-smokes = 3. The ColumnTransformer then one-hot encodes columns [0, 5, 9]
-(gender, work_type, smoking_status) and passes the other 7 columns
-through, giving 19 features. The feature-importance names in Section 6.4
-are the pipeline names (`remainder__x1` = age, `encoder__x9_1.0` =
-formerly smoked, and so on) — decoded in the table there.
-### Split (source)
-80/20, seed 0, **not stratified**: train 4,088 (195 stroke / 3,893 no
-stroke), test **1,022 (54 stroke / 968 no stroke)**. SMOTE
-(`random_state=2`) is applied to the training set only, giving a balanced
-training set of 7,786 rows (3,893 stroke / 3,893 no stroke). The test set
-is never resampled, so its 54 stroke cases are real, untouched patients —
-but 54 is a small number, and one more (or fewer) detected stroke moves
-stroke recall by ~1.9 percentage points.
----
-## 3. EDA summary — 30 cells
-The notebook contains **exactly 30 EDA code cells**, each as a code cell
-only (no markdown heading — the notebook has 0 markdown cells). Each EDA
-code cell starts with a short `print("EDA N")` line so the numbering is
-visible from the code alone. Every cell produces a real output (table or
-chart). All EDA cells work on a copy of the data (`eda_df`), so they
-cannot change the training data or the results. Cell 1 loads the data;
-EDA 1–30 are notebook cells 2–31.
-| # | EDA cell | What it shows | Key finding |
-|---|---|---|---|
-| 1 | Dataset shape and columns | Shape, columns | 5,110 rows × 12 columns |
-| 2 | First 10 rows | `head(10)` | Real patient records; id 67–72,940 |
-| 3 | Last 10 rows | `tail(10)` | Nothing unusual at the end of the file |
-| 4 | Descriptive statistics | `describe(include="all")` | age mean 43.23; glucose mean 106.15; bmi mean 28.89 (n=4,909) |
-| 5 | Target balance | Counts and % | No stroke 4,861 (95.13%) vs stroke 249 (4.87%) — strongly imbalanced |
-| 6 | Missing values | NaNs per column | Only bmi missing: 201 (3.93%) |
-| 7 | Duplicates and unique values | Duplicates, unique counts | 0 duplicated rows; id unique 5,110/5,110; gender 3 levels, work_type 5, smoking_status 4 |
-| 8 | Histograms of numeric features | 5 histograms | age spans 0.08–82 (mean 43.23, median 45); glucose right-skewed (median 91.88 vs mean 106.15, max 271.74); bmi roughly bell-shaped around 28–29 |
-| 9 | Boxplots and outliers (IQR rule) | IQR outlier counts + boxplots | age 0 outliers; avg_glucose_level 627; bmi 110 — the glucose "outliers" are real high readings, kept |
-| 10 | Correlation matrix (numbers) | 6×6 correlation table | Strongest with stroke: age 0.245; all other correlations below 0.14 |
-| 11 | Correlation heatmap | Heatmap of the same matrix | No dark off-diagonal pair — no multicollinearity problem |
-| 12 | Age by stroke | Describe + histograms by stroke | Stroke patients are far older: mean age 67.73 vs 41.97 |
-| 13 | Glucose by stroke | Describe + histograms by stroke | Mean glucose 132.54 (stroke) vs 104.80 (no stroke) |
-| 14 | BMI by stroke | Describe + histograms by stroke | Mean bmi 30.47 (stroke) vs 28.82 (no stroke) — small gap, large overlap |
-| 15 | Age vs BMI by gender | Scatter, coloured by gender | Children cluster at low age and low bmi; no clean dividing line |
-| 16 | Age vs glucose by gender | Scatter, coloured by gender | Glucose rises slightly with age; stroke cases sit at high age |
-| 17 | Count plots | Count plots of the 5 categorical columns | Private workers dominate; "Unknown" is the second-largest smoking group |
-| 18 | Stroke rate by gender | Rate per gender | Female 0.0471 (141/2,994); Male 0.0511 (108/2,115); Other 0/1 |
-| 19 | Stroke rate by risk factors | Rate by hypertension × heart_disease | Neither 0.0339; hypertension only 0.1221; heart disease only 0.1604; both 0.2031 |
-| 20 | Stroke rate by age band | Rate per age band + chart | 0–30: 0.0013 (2/1,570); 31–45: 0.0105; 46–60: 0.0497; 61–75: 0.0965; 76+: 0.2065 (96/465) |
-| 21 | Stroke rate by BMI category | Rate per BMI band | Underweight 0.0029; normal 0.0294; overweight 0.0532; obese 0.0507 |
-| 22 | Stroke rate by glucose band | Rate per glucose band | ≤100: 0.0358; 101–140: 0.0380; 141–180: 0.0588; 181+: 0.1355 (79/583) |
-| 23 | Stroke rate by work type | Rate per work type | Self-employed 0.0794 (65/819) highest; children 0.0029 (2/687); Never_worked 0/22 |
-| 24 | Stroke rate by smoking status | Rate per smoking status | Formerly smoked 0.0791 (70/885) highest; Unknown 0.0304 lowest |
-| 25 | Stroke rate by married / residence | Rates + charts | Married 0.0656 (220/3,353) vs unmarried 0.0165 — confounded by age (married patients are older) |
-| 26 | Violin plots | Violin plots of stroke vs 6 categorical features (gender, hypertension, heart disease, ever married, work type, residence) | Stroke cases shift older and higher-glucose; the categorical splits mirror the rate tables |
-| 27 | Pair relationships | Pair plot of the 6 numeric columns | Age separates the groups most; no feature pair separates them cleanly |
-| 28 | Group means by stroke | Mean per numeric feature, both groups | Biggest gaps: age +25.76 years, glucose +27.74, hypertension +0.18, heart_disease +0.14, bmi +1.65 |
-| 29 | Correlation of every feature with stroke, ranked | Ranked table + bar chart | age 0.245, heart_disease 0.135, avg_glucose_level 0.132, hypertension 0.128, bmi 0.042 |
-| 30 | Missing BMI by stroke | Missing counts and % by target | bmi missing in 16.06% of stroke patients vs 3.31% of non-stroke patients — missingness itself carries signal |
-**Main EDA conclusions:** age dominates (stroke rate 0.13% at 0–30 →
-20.65% at 76+; mean age 67.7 for stroke vs 42.0 without). Glucose above
-181 and the combination of hypertension + heart disease also mark high
-risk. BMI matters little on its own. The target is 95.13% "no stroke",
-so accuracy alone is a misleading metric here (see Section 5) — and bmi
-mean-fill hides real information.
----
-## 4. Models
-### 4.1 Preprocessing (source)
-1. Fill the 201 missing bmi values with the bmi mean (**28.8932**).
-2. LabelEncoder on the 5 categorical columns (Section 2).
-3. Feature matrix `x = df.iloc[:, 1:-1]` (10 columns: everything except
-id and stroke), target `y = df.iloc[:, -1]`.
-4. ColumnTransformer: OneHotEncoder on columns [0, 5, 9] (gender,
-work_type, smoking_status), remainder passthrough — 19 features.
-5. Train/test split 80/20, seed 0, not stratified (Section 2).
-6. SMOTE (`random_state=2`) on the training set only → 7,786 balanced
-rows. The test set is untouched.
-### 4.2 Models (source, all trained on the SMOTE-balanced training set)
-| Model | Settings |
-|---|---|
-| XGBoost | `XGBClassifier(learning_rate=0.1, objective="binary:logistic", random_state=0, eval_metric="mlogloss")` |
-| Logistic Regression | `LogisticRegression(random_state=0)`, defaults |
-| SVM | `SVC(random_state=0)`, defaults (RBF) |
-| k-NN | `KNeighborsClassifier()`, defaults (k=5) |
-| Gaussian NB | `GaussianNB()`, defaults |
-| Bernoulli NB | `BernoulliNB()`, defaults |
-| Decision Tree | `DecisionTreeClassifier(random_state=0)`, defaults |
-| Random Forest | `RandomForestClassifier(random_state=0)`, defaults (100 trees) |
-| AdaBoost | `AdaBoostClassifier()`, defaults |
-Each model is scored on the test set (n=1,022) and with 10-fold
-cross-validation on the balanced training set.
-### 4.3 Tuning (source)
-GridSearchCV (10-fold, scoring = accuracy) on the balanced training set:
-| Model | Best CV accuracy | Best parameters |
-|---|---|---|
-| XGBoost | 0.9697 | `{'eval_metric': 'error', 'learning_rate': 0.1}` |
-| k-NN | 0.9071 | `{'metric': 'manhattan', 'n_neighbors': 5}` |
-| Decision Tree | 0.9520 | `{'criterion': 'entropy', 'random_state': 0}` |
-| Random Forest | **0.9723** | `{'criterion': 'entropy', 'n_estimators': 100, 'random_state': 0}` |
-Note the tuned Random Forest's CV score (0.9723) is actually higher than
-the tuned XGBoost's (0.9697) — but the only refits XGBoost as the
-"tuned" model, so this report follows the and evaluates the tuned
-XGBoost on the test set.
-### 4.4 Dummy / majority baseline (addition)
-`DummyClassifier(strategy="most_frequent")` on the test split (n=1,022).
-This is the number every accuracy in Section 5 must be judged against.
-| Baseline | Accuracy | Precision (stroke) | Recall (stroke) | F1 (stroke) | Test n |
-|---|---|---|---|---|---|
-| Dummy (most_frequent — predict "no stroke" for everyone) | **0.9472** | 0.0000 | 0.0000 | 0.0000 | 1,022 |
-Read this before Section 5: on this test set, doing nothing scores
-0.9472 accuracy with 0.0000 recall. **Every model in Section 5 scores
-below the dummy on accuracy.** The models are only worth anything if
-they find stroke cases the dummy misses — and Section 5 shows how few
-they find.
----
-## 5. Results accuracy
-The "97%" is the notebook's title only.
-therefore honestly marked "title only — not recorded in the file", and
-the "Verified" column is what this project actually measured by
-running the code (seed 0, test n=1,022, 54 stroke cases).
-| Model | Verified test accuracy | 10-fold CV mean accuracy | ROC-AUC | Precision (stroke) | Recall (stroke) | F1 (stroke) |
+| Rows | 5,110 |
+| Columns loaded | 12 (`id` + 10 fields + `stroke`) |
+| Target | stroke 249 (4.87%), no stroke 4,861 (95.13%) |
+| Exact duplicate rows | 0 |
+| Missing values | BMI missing in 201 rows (all other columns complete) |
+| Stroke rate, BMI present | 0.043 (4,909 patients) |
+| Stroke rate, BMI missing | 0.199 (201 patients) |
+| Engineered features | 4 (bmi_was_missing, vascular_risk_count, glucose_x_bmi, age_band) |
+| Total features modelled | 14 |
+| Train rows | 4,088 |
+| Test rows | 1,022 (50 strokes; 31 rows with missing BMI) |
+
+Stroke rates by group: hypertension 0.133 vs 0.040; heart disease 0.170 vs 0.042; married 0.066 vs unmarried 0.017; self-employed 0.079 vs children 0.003; age 0–30: 0.001, 30–45: 0.010, 45–60: 0.050, 60–75: 0.097, 75–100: 0.206.
+
+## 7. Results
+
+All numbers below come from the executed notebook outputs and `results_summary.csv`. Nothing is estimated or rounded beyond the four decimals shown.
+
+### Cross-validation (5-fold, training data only)
+
+Ranked by average precision (the honest ranking for 5% positives):
+
+| Model | CV accuracy | CV ROC-AUC | CV avg precision | CV recall (stroke) |
+|---|---|---|---|---|
+| Logistic Regression | 0.7595 | 0.8531 | 0.2439 | 0.7992 |
+| XGBoost | 0.8209 | 0.8306 | 0.2206 | 0.5877 |
+| LightGBM | 0.9229 | 0.8155 | 0.2026 | 0.1805 |
+| Random Forest | 0.9511 | 0.8234 | 0.1932 | 0.0251 |
+| kNN (k=5) | 0.9477 | 0.6485 | 0.1173 | 0.0705 |
+
+Ranked by accuracy (the ranking most notebooks use): Random Forest 0.9511, kNN 0.9477, LightGBM 0.9229, XGBoost 0.8209, Logistic Regression 0.7595. The two rankings disagree — accuracy was ranking the majority class.
+
+### Test set (n = 1,022; 50 strokes)
+
+| Model | Accuracy | Precision | Recall (stroke) | F1 | ROC-AUC | Avg precision |
 |---|---|---|---|---|---|---|
-| XGBoost | **0.9452** | 0.9697 | 0.5339 | 0.4000 | 0.0741 | 0.1250 |
-| Random Forest | 0.9442 | 0.9716 | 0.5159 | 0.2857 | 0.0370 | 0.0656 |
-| AdaBoost | 0.9012 | 0.9418 | 0.5544 | 0.1385 | 0.1667 | 0.1513 |
-| Decision Tree | 0.8973 | 0.9493 | 0.5786 | 0.1600 | 0.2222 | 0.1860 |
-| Bernoulli NB | 0.8444 | 0.8709 | 0.6468 | 0.1523 | 0.4259 | 0.2244 |
-| k-NN | 0.8180 | 0.8912 | 0.6766 | 0.1489 | 0.5185 | 0.2314 |
-| Logistic Regression | 0.7769 | 0.7863 | 0.7511 | 0.1548 | 0.7222 | 0.2549 |
-| SVM | 0.7211 | 0.7850 | 0.7391 | 0.1310 | 0.7593 | 0.2234 |
-| Gaussian NB | 0.3317 | 0.6450 | 0.6297 | 0.0709 | 0.9630 | 0.1321 |
-Full table: `outputs/tables/model_comparison.csv`.
-CV table (10 folds per model): `outputs/tables/cv_table.csv`.
-Tuning table: `outputs/tables/tuning_results.csv`.
-**Tuned XGBoost** (`eval_metric="error", learning_rate=0.1`, refit on the
-balanced training set): test accuracy **0.9452**, stroke precision
-**0.4000**, stroke recall **0.0741**, stroke F1 **0.1250**, ROC-AUC
-**0.7946**. Confusion matrix (rows = true, columns = predicted):
-[[962, 6], [50, 4]] — it finds 4 of the 54 stroke cases and misses 50.
-Full classification report: `outputs/tables/classification_report.csv`.
-**What this means:** the "97%" is **not** verified as a test accuracy.
-The closest number to 97% in this run is the XGBoost 10-fold CV mean
-accuracy, **0.9697** — but that CV is measured on the SMOTE-balanced
-training set, where half the rows are synthetic stroke cases, not on real
-patients. On the real, untouched test set the best model (XGBoost)
-scores **0.9452**, and the do-nothing dummy scores **0.9472 — higher
-than every model**. Accuracy is the wrong headline here: the test set is
-95% no-stroke, so a model can be "94% accurate" while finding almost no
-strokes. The honest headline is the stroke recall: XGBoost finds 4/54
-(0.0741); the best stroke recall among the accurate models is the
-Decision Tree's 12/54 (0.2222), and Logistic Regression finds 39/54
-(0.7222) but at the cost of 0.7769 accuracy. Gaussian NB finds 52/54
-(0.9630) and is wrong most of the time (accuracy 0.3317). No model in
-this notebook is a usable stroke detector — the notebook's own SUMMARY
-a test accuracy here".
----
-## 6. Model validation
-### 6.1 10-fold cross-validation — and why its mean is inflated
-`cross_val_score` with `cv=10` uses plain `KFold` with **no shuffling**,
-exactly , on the SMOTE-balanced training set (n=7,786).
-Full per-fold table: `outputs/tables/cv_table.csv`.
-| Model | CV accuracy mean ± std | CV fold accuracies |
-|---|---|---|
-| XGBoost | 0.9697 ± 0.0725 | 0.7522, 0.9923, 0.9961, 0.9961, 0.9897, 0.9974, 0.9936, 0.9949, 0.9910, 0.9936 |
-| Random Forest | 0.9716 ± 0.0676 | 0.7689, 0.9923, 0.9974, 0.9949, 0.9949, 0.9949, 0.9923, 0.9961, 0.9871, 0.9974 |
-| AdaBoost | 0.9418 ± 0.0648 | 0.7484, 0.9653, 0.9628, 0.9487, 0.9666, 0.9718, 0.9614, 0.9692, 0.9576, 0.9666 |
-| Decision Tree | 0.9493 ± 0.0582 | 0.7754, 0.9718, 0.9743, 0.9692, 0.9666, 0.9705, 0.9627, 0.9781, 0.9589, 0.9653 |
-| Bernoulli NB | 0.8709 ± 0.0388 | 0.7599, 0.8755, 0.8716, 0.8960, 0.8909, 0.8806, 0.8638, 0.8766, 0.8895, 0.9049 |
-| k-NN | 0.8912 ± 0.0099 | 0.8870, 0.8960, 0.8870, 0.9037, 0.8999, 0.8922, 0.8702, 0.8869, 0.8843, 0.9049 |
-| Logistic Regression | 0.7863 ± 0.0167 | 0.7754, 0.8164, 0.7882, 0.7856, 0.7908, 0.7933, 0.7481, 0.7956, 0.7763, 0.7931 |
-| SVM | 0.7850 ± 0.0188 | 0.7702, 0.8216, 0.7908, 0.7831, 0.7689, 0.7869, 0.7571, 0.7943, 0.7686, 0.8085 |
-| Gaussian NB | 0.6450 ± 0.0179 | 0.6354, 0.6341, 0.6508, 0.6560, 0.6662, 0.6329, 0.6272, 0.6375, 0.6260, 0.6838 |
-**Reading — why the CV mean is inflated:** `SMOTE.fit_resample` returns
-the data ordered — the 4,088 original training rows first, then the 3,698
-synthetic minority rows appended. An unshuffled 10-fold split then puts
-fold 1 inside the original, imbalanced block (XGBoost 0.7522, Random
-Forest 0.7689) while folds 2–10 are dominated by synthetic minority rows
-the model has effectively already seen, scoring 0.99+. The mean (≈0.97)
-is therefore not an honest estimate of anything, and its standard
-deviation (0.0725 for XGBoost) is the giveaway. The 97% in the notebook
-title is, as far as the file allows us to tell, this CV mean — a
-training-set number on resampled data, not a test result. The linear
-models (Logistic Regression, SVM, Gaussian NB) show flat folds (std ≈
-0.02) because they are less able to memorise the synthetic rows. The
-honest estimate is the held-out test accuracy in Section 5.
-### 6.2 Confusion matrices
-Tuned XGBoost, test n=1,022 (rows = true, columns = predicted):
-| | Predicted no stroke | Predicted stroke |
-|---|---|---|
-| True no stroke (968) | 962 | 6 |
-| True stroke (54) | 50 | 4 |
-Chart: `outputs/figures/xgb_confusion_matrix.png`. All 9 models:
-`outputs/figures/confusion_matrices.png`. The pattern is the same for
-every model: the "no stroke" column is nearly perfect and the "stroke"
-row is mostly missed, because stroke is only 5% of the test set and the
-models were trained on synthetic balanced data.
-### 6.3 ROC-AUC
-Two different ROC-AUCs appear in this notebook — do not mix them up.
-own computation, `roc_auc_score(y_test, y_pred)` on **hard class
-predictions**, not probabilities — effectively (sensitivity +
-specificity) / 2: Logistic Regression 0.7511, SVM 0.7391, k-NN 0.6766,
-Bernoulli NB 0.6468, Gaussian NB 0.6297, Decision Tree 0.5786, AdaBoost
-0.5544, XGBoost 0.5339, Random Forest 0.5159. The printout
-even formats the number with a stray "%" sign ("ROC AUC Score: 0.53 %").
-The only **probability-based** ROC-AUC in the pipeline is the
-tuned XGBoost's **0.7946** (`roc_auc_score(y_test, y_prob)`). The
-`roc_curves.png` chart (added cell) plots
-probability-based curves for all 9 models — SVC uses rescaled decision
-scores, since it has no `predict_proba`. Note the inversion in the
-hard-prediction column: the two highest-accuracy models (XGBoost,
-Random Forest) have the *lowest* values, while Logistic Regression —
-second-worst on accuracy — has the highest. Accuracy and ranking ability
-disagree here because the test set is so imbalanced. Chart:
-`outputs/figures/roc_curves.png` (9 models) and
-`outputs/figures/xgb_roc_curve.png` (tuned XGBoost, AUC 0.795).
-### 6.4 Classification reports (test set)
-Tuned XGBoost (n=1,022): no-stroke precision 0.9506 / recall 0.9938 /
-F1 0.9717 (support 968); stroke precision 0.4000 / recall 0.0741 / F1
-0.1250 (support 54); macro-average F1 0.5484; weighted-average F1 0.9270.
-Full table: `outputs/tables/classification_report.csv`.
-### 6.5 Feature importance (tuned XGBoost)
-Full table: `outputs/tables/feature_importance.csv`.
-Chart: `outputs/figures/feature_importance.png`.
-Names are the pipeline names; the decoded feature is in brackets.
-| Pipeline name | Decoded feature | Importance |
-|---|---|---|
-| `remainder__x1` | age | 0.1196 |
-| `encoder__x9_1.0` | smoking_status = formerly smoked | 0.1196 |
-| `encoder__x5_2.0` | work_type = Private | 0.1096 |
-| `remainder__x6` | Residence_type | 0.0770 |
-| `remainder__x3` | heart_disease | 0.0763 |
-| `encoder__x9_0.0` | smoking_status = Unknown | 0.0751 |
-| `encoder__x9_2.0` | smoking_status = never smoked | 0.0699 |
-| `encoder__x5_0.0` | work_type = Govt_job | 0.0660 |
-| `encoder__x0_0.0` | gender = Female | 0.0607 |
-| `encoder__x0_1.0` | gender = Male | 0.0597 |
-| `remainder__x2` | hypertension | 0.0543 |
-| `encoder__x5_3.0` | work_type = Self-employed | 0.0364 |
-| `remainder__x4` | ever_married | 0.0307 |
-| `encoder__x9_3.0` | smoking_status = smokes | 0.0280 |
-| `remainder__x7` | avg_glucose_level | 0.0093 |
-| `remainder__x8` | bmi | 0.0077 |
-| `encoder__x0_2.0` | gender = Other | 0.0000 |
-| `encoder__x5_4.0` | work_type = children | 0.0000 |
-| `encoder__x5_1.0` | work_type = Never_worked | 0.0000 |
-Age and smoking history dominate; bmi — the only imputed feature — is
-near the bottom (0.0077), which is consistent with mean-filling having
-erased its signal (Section 2).
-### 6.6 Learning curve (tuned XGBoost, 5-fold, F1)
-Chart: `outputs/figures/learning_curve_xgb.png`. On the SMOTE-balanced
-training data, mean training F1 rises from 0.8348 (3,425 examples) to
-0.9853 (6,228 examples) and mean validation F1 from 0.9106 to 0.9660.
-The two smallest training sizes (622 and 2,024 examples) produce NaN F1
-— the model predicts no stroke cases at all there. These are balanced-data
-scores; on the real test set the same model's stroke F1 is 0.1250, so the
-curve flatters the model and must not be quoted as test performance.
-### 6.7 Fairness check by age and sex (addition — tuned XGBoost predictions)
-Full table: `outputs/tables/fairness_age_gender.csv`. Uses the tuned
-XGBoost predictions on the untouched test set, so the groups are real
-patients, not resampled rows.
-| Group | n | Stroke cases | Accuracy | Stroke recall | Stroke precision |
+| Logistic Regression | 0.7681 | 0.1524 | 0.8200 | 0.2571 | 0.8473 | 0.2507 |
+| XGBoost | 0.8200 | 0.1716 | 0.7000 | 0.2756 | 0.8407 | 0.2461 |
+| LightGBM | 0.9325 | 0.2683 | 0.2200 | 0.2418 | 0.8161 | 0.1877 |
+| Random Forest | 0.9491 | 0.0000 | 0.0000 | 0.0000 | 0.8076 | 0.1681 |
+| kNN (k=5) | 0.9442 | 0.0000 | 0.0000 | 0.0000 | 0.6471 | 0.0839 |
+| Logistic Regression (tuned threshold 0.85) | 0.9247 | 0.2857 | 0.3600 | 0.3186 | 0.8473 | 0.2507 |
+| XGBoost (tuned threshold 0.60) | 0.8777 | 0.2302 | 0.6400 | 0.3386 | 0.8407 | 0.2461 |
+
+Best model on average precision: **Logistic Regression**. Best test F1: **XGBoost at tuned threshold 0.60 (0.3386)**.
+
+### Classification report — Logistic Regression, test set (n = 1,022)
+
+| Class | Precision | Recall | F1-score | Support |
+|---|---|---|---|---|
+| 0 (no stroke) | 0.9880 | 0.7654 | 0.8626 | 972 |
+| 1 (stroke) | 0.1524 | 0.8200 | 0.2571 | 50 |
+| **Accuracy** | | | **0.7681** | **1,022** |
+| Macro avg | 0.5702 | 0.7927 | 0.5598 | 1,022 |
+| Weighted avg | 0.9472 | 0.7681 | 0.8330 | 1,022 |
+
+### Threshold tuning (chosen on training out-of-fold predictions only)
+
+| Model | OOF best threshold | OOF F1 | OOF avg precision | Test at 0.50 | Test at tuned |
 |---|---|---|---|---|---|
-| Age < 65 | 829 | 24 | 0.9710 | 0.0417 | 0.5000 |
-| Age ≥ 65 | 193 | 30 | 0.8342 | 0.1000 | 0.3750 |
-| Gender Female | 589 | 32 | 0.9440 | 0.0312 | 0.3333 |
-| Gender Male | 433 | 22 | 0.9469 | 0.1364 | 0.4286 |
-The model is *least* accurate on the group where stroke is most common
-(age ≥ 65: 30 of 193 patients had a stroke, and the model finds 3 of
-them). Its stroke recall is 0.0312 for women (1 of 32) and 0.1364 for men
-(3 of 22). With only 54 stroke cases in the test set these subgroup
-recalls are noisy — one more detected stroke moves a recall by 3–4
-points — but the direction is consistent: the model misses strokes
-almost everywhere, and most of all where they matter.
----
-## 7. Graphs and tables
-All files are generated by running the notebook. Figures are PNG (150 dpi);
-tables are CSV.
-### Figures — `outputs/figures/` (30 files)
-| File | Content |
+| Logistic Regression | 0.85 | 0.2823 | 0.2290 | acc 0.7681, prec 0.1524, recall 0.8200, F1 0.2571 | acc 0.9247, prec 0.2857, recall 0.3600, F1 0.3186 |
+| XGBoost | 0.60 | 0.2497 | 0.1943 | acc 0.8200, prec 0.1716, recall 0.7000, F1 0.2756 | acc 0.8777, prec 0.2302, recall 0.6400, F1 0.3386 |
+
+### scale_pos_weight tuning — not adopted
+
+| scale_pos_weight | CV avg precision | CV ROC-AUC |
+|---|---|---|
+| 5 | 0.2262 | 0.8362 |
+| 10 | 0.2234 | 0.8341 |
+| 19 | 0.2222 | 0.8290 |
+
+Best value (5, CV AP 0.2262) did not clearly beat logistic regression's 0.2439, so the current scale_pos_weight stays.
+
+### Calibration (best model: Logistic Regression)
+
+| Version | Brier score |
 |---|---|
-| `eda05_target_balance.png` | Stroke bar chart (4,861 vs 249) |
-| `eda06_missing_values.png` | Missing values per column (bmi only) |
-| `eda08_histograms.png` | Histograms of the numeric features |
-| `eda09_boxplots.png` | Boxplots of the numeric features |
-| `eda11_correlation_heatmap.png` | Correlation heatmap (numeric features + stroke) |
-| `eda12_age_by_stroke.png` | Age distribution by stroke |
-| `eda13_glucose_by_stroke.png` | Glucose distribution by stroke |
-| `eda14_bmi_by_stroke.png` | BMI distribution by stroke |
-| `eda15_age_vs_bmi.png` | Age vs BMI scatter, by gender |
-| `eda16_age_vs_glucose.png` | Age vs glucose scatter, by gender |
-| `eda17_countplots.png` | Count plots of the 5 categorical columns |
-| `eda18_stroke_rate_gender.png` | Stroke rate by gender |
-| `eda19_stroke_rate_risk.png` | Stroke rate by hypertension × heart_disease |
-| `eda20_age_bands.png` | Stroke rate by age band |
-| `eda21_bmi_categories.png` | Stroke rate by BMI category |
-| `eda22_glucose_bands.png` | Stroke rate by glucose band |
-| `eda23_stroke_rate_work_type.png` | Stroke rate by work type |
-| `eda24_stroke_rate_smoking.png` | Stroke rate by smoking status |
-| `eda25_stroke_rate_married_residence.png` | Stroke rate by married / residence |
-| `eda26_violin_plots.png` | Violin plots by stroke |
-| `eda27_pairplot.png` | Pair plot of the numeric columns |
-| `eda29_feature_stroke_corr.png` | Ranked correlation with stroke |
-| `eda30_missing_by_stroke.png` | Missing BMI by stroke |
-| `model_compare.png` | Model comparison bar chart |
-| `confusion_matrices.png` | Confusion matrices, all 9 models |
-| `roc_curves.png` | ROC curves, all 9 models |
-| `xgb_confusion_matrix.png` | Tuned XGBoost confusion matrix |
-| `xgb_roc_curve.png` | Tuned XGBoost ROC curve (AUC 0.795) |
-| `feature_importance.png` | Tuned XGBoost feature importance |
-| `learning_curve_xgb.png` | Tuned XGBoost learning curve (F1) |
-### Tables — `outputs/tables/` (23 files)
-| File | Content |
-|---|---|
-| `dataset_summary.csv` | Descriptive statistics (`describe(include="all")`) |
-| `target_distribution.csv` | Stroke counts and percentages |
-| `missing_counts.csv` | Missing values per column |
-| `outliers_iqr.csv` | IQR outlier counts per numeric feature |
-| `correlation_matrix.csv` | Correlation matrix (numeric features + stroke) |
-| `group_means_by_stroke.csv` | Mean per numeric feature, by stroke, with difference |
-| `eda18_stroke_rate_gender.csv` | Stroke rate by gender |
-| `eda19_stroke_rate_risk.csv` | Stroke rate by hypertension × heart_disease |
-| `eda20_age_bands.csv` | Stroke rate by age band |
-| `eda21_bmi_categories.csv` | Stroke rate by BMI category |
-| `eda22_glucose_bands.csv` | Stroke rate by glucose band |
-| `eda23_stroke_rate_work_type.csv` | Stroke rate by work type |
-| `eda24_stroke_rate_smoking.csv` | Stroke rate by smoking status |
-| `eda25_stroke_rate_married_residence.csv` | Stroke rate by married / residence |
-| `eda29_feature_stroke_corr.csv` | Ranked correlation of each feature with stroke |
-| `eda30_missing_by_stroke.csv` | Missing BMI by stroke |
-| `dummy_baseline.csv` | Dummy / majority baseline on the test split |
-| `model_comparison.csv` | All 9 models: test accuracy, CV mean, ROC-AUC, precision, recall, F1 |
-| `cv_table.csv` | 10-fold CV accuracies per model |
-| `tuning_results.csv` | GridSearchCV best CV accuracy and parameters (4 models) |
-| `classification_report.csv` | Tuned XGBoost classification report (test set) |
-| `feature_importance.csv` | Tuned XGBoost feature importance (pipeline names) |
-| `fairness_age_gender.csv` | Accuracy, stroke recall, stroke precision by age and sex |
-### Other files in this folder
-| File | Content |
-|---|---|
-| `stroke-xgboost-97.ipynb` | **The new notebook** — 55 code cells, 0 markdown cells, executed, no errors |
-| `data/healthcare-dataset-stroke-data.csv` | The dataset (5,110 rows) |
-| `REPORT.md` | This report |
-| `README.md` | Short README with how to run and the results table |
----
-## 8. Limitations
-The verified numbers
-stand on their own; the closest match is the 10-fold CV mean on
-balanced training data (0.9697), not a test accuracy.
-2. **Accuracy is the wrong headline metric here.** The data is 95.13%
-"no stroke", so a do-nothing classifier scores 0.9472 accuracy with
-0.0000 recall — higher accuracy than every model in this notebook
-(Section 4.4). Precision, recall and F1 for the stroke class are the
-numbers that matter, and they are reported alongside accuracy
-everywhere in this repo.
-3. **The models barely detect strokes.** Tuned XGBoost finds 4 of 54
-test strokes (recall 0.0741). The best stroke recall among the
-high-accuracy models is 0.2222 (Decision Tree). Nothing here is a
-usable stroke detector.
-4. **Tiny test set for the positive class.** Only 54 stroke cases in the
-test set, so every stroke recall moves ~1.9 points per patient, and
-the fairness subgroups (Section 6.7) rest on 22–32 cases each.
-5. **The split is not stratified.** The 80/20 split (seed 0) is random
-without stratification, so the test set's stroke share (5.28%) differs
-slightly from the full data (4.87%). A different seed changes the
-numbers; no separate population was used to check the model.
-6. **CV scores are measured on synthetic data.** The 10-fold CV means
-(0.97 for XGBoost) come from the SMOTE-balanced training set, where
-half the rows are synthetic. They are not comparable to test accuracy
-and must not be quoted as if they were.
-7. **Mean-filling hides a signal.** BMI is missing for 16.06% of stroke
-patients vs 3.31% of others, yet the fills all 201 missing
-values with the overall mean (28.8932). A missingness indicator, or
-a model that handles missing values, would keep that information.
-Kept unchanged.
-8. **Alphabetical label encoding.** The 5 categorical columns are
-encoded as integers in alphabetical order (Section 2). That invents
-an ordering that tree models tolerate but linear models misread.
-Kept unchanged.
-9. **No scaling, no threshold tuning, no calibration.** The 0.5 decision
-threshold was not tuned; with a lower threshold the tuned XGBoost
-would find more strokes at the cost of false alarms. The ROC-AUC of
-0.7946 says the ranking carries some signal that the 0.5 threshold
-wastes.
-10. **Not a medical device.** This is a learning / portfolio notebook. It
-must not be used to diagnose stroke risk or to make treatment
-decisions.
----
-## 9. How to run
-```bash
-# 1. Go to this folder
-cd 11-stroke-xgboost-97
-# 2. Use the project Python environment (sklearn, pandas, matplotlib, seaborn, xgboost, imbalanced-learn, nbconvert)
-~/workspace/venv_nb/bin/python -m nbconvert --to notebook --execute \
-stroke-xgboost-97.ipynb \
---output stroke-xgboost-97.ipynb \
---ExecutePreprocessor.timeout=7200
-```
-The notebook reads `data/healthcare-dataset-stroke-data.csv`. Running it
-regenerates all files under `outputs/figures/` and `outputs/tables/`.
-Runtime is about 10 minutes on a quiet machine and up to about 40 minutes
-on a loaded one — the 9-model × 10-fold CV loop and the GridSearchCV cell
-(notably the Random Forest grid: 6 combinations × 10 folds × 100–200
-trees) are the slow parts, so keep the per-cell timeout at 7200 seconds.
-An earlier run under heavy load hit a 3,600-second per-cell timeout in
-the GridSearchCV cell, and one run was killed by a VM restart; the final
-run completed end-to-end in about 40 minutes with 0 errors.
----
+| Uncalibrated | 0.1586 |
+| Calibrated (Platt, 3-fold) | 0.0411 |
+
+Reliability check — predicted probability vs observed stroke rate (calibrated, test set):
+
+| Bin | Mean predicted | Observed rate | n |
+|---|---|---|---|
+| (0.0, 0.1] | 0.025 | 0.020 | 868 |
+| (0.1, 0.2] | 0.138 | 0.198 | 106 |
+| (0.2, 0.3] | 0.239 | 0.220 | 41 |
+| (0.3, 0.5] | 0.382 | 0.429 | 7 |
+
+![Calibration plot (test set)](figures/calibration-plot.png)
+
+![Calibration plot (test set, titled)](figures/calibration-plot-titled.png)
+
+![Confusion matrices for all five models](figures/confusion-matrices.png)
+
+### Feature importance (top 10)
+
+Random Forest: age 0.227, age_band 0.122, avg_glucose_level 0.118, bmi 0.108, glucose_x_bmi 0.106, vascular_risk_count 0.085, bmi_was_missing 0.021, hypertension 0.019, smoking_status never smoked 0.018, work_type Private 0.015.
+
+XGBoost: age_band 0.225, age 0.133, vascular_risk_count 0.095, bmi_was_missing 0.056, work_type Self-employed 0.037, hypertension 0.033, gender Male 0.032, glucose_x_bmi 0.032, heart_disease 0.031, Residence_type Urban 0.029.
+
+LightGBM (split counts): bmi 1961, avg_glucose_level 1958, glucose_x_bmi 1559, age 1466, vascular_risk_count 209, smoking_status never smoked 182, hypertension 178, bmi_was_missing 144, smoking_status smokes 135, work_type Private 133.
+
+![Random Forest feature importance (top 10)](figures/feature-importance-rf.png)
+
+![XGBoost feature importance (top 10)](figures/feature-importance-xgb.png)
+
+![LightGBM feature importance (top 10)](figures/feature-importance-lgbm.png)
+
+## 8. Validation
+
+- **Cross-validation:** 5-fold stratified CV on the 4,088 training rows. Logistic regression leads on CV average precision (0.2439) and CV ROC-AUC (0.8531); its test average precision (0.2507) agrees within 0.007, so the ranking holds on unseen data.
+- **Train/test gap:** logistic regression train accuracy 0.7581 vs test 0.7681 (gap −0.0100); XGBoost +0.0144; LightGBM +0.0599 (train 0.9924 vs test 0.9325, with train stroke recall 1.0000 vs test 0.2200 — LightGBM memorised the training strokes); Random Forest +0.0509 (train 1.0000 vs test 0.9491, train recall 1.0000 vs test 0.0000).
+- **Overfit / underfit verdict:** the tree models overfit the training data (train accuracy 0.9924–1.0000, train stroke recall 1.0000) while the linear model does not (train 0.7581, test 0.7681, gap −0.0100). That is part of why the linear model is the honest best: it generalises as trained, while the trees' test scores are what remains after memorisation. Overall the task is **ceiling-limited** — the best average precision is 0.2507 against a 0.0487 base rate, and only 50 strokes sit in the test set.
+- **Calibration:** Platt calibration cuts the Brier score from 0.1586 to 0.0411, and the reliability bins track the diagonal (0.138 predicted vs 0.198 observed in the 0.1–0.2 bin is the largest miss, on 106 patients).
+- **Data quality:** 0 exact duplicate rows; BMI missing in 201 rows, handled by the in-pipeline median imputer plus the `bmi_was_missing` flag — no rows deleted.
+
+## 9. Final prediction demo
+
+The last notebook cell runs the best model (Logistic Regression, threshold 0.85) live on three held-out test rows — the first stroke patient and the first two no-stroke patients in test order:
+
+| Test row | Predicted | P(stroke) | True | Verdict |
+|---|---|---|---|---|
+| #33 | no stroke (0) | 0.830 | stroke (1) | **WRONG** |
+| #0 | no stroke (0) | 0.359 | no stroke (0) | CORRECT |
+| #1 | no stroke (0) | 0.158 | no stroke (0) | CORRECT |
+
+**Correct: 2 / 3.** Row #33 is a real stroke patient whose predicted probability (0.830) sits just below the tuned threshold (0.85) — the threshold that buys precision (0.2857) costs exactly this patient. The miss is the point of the demo: a tuned threshold is a trade, and the trade has a name and a number attached.
+
+## 10. Future plan
+
+1. **More strokes:** 249 positives is the binding limit — a larger cohort would shrink the noise in every minority-class metric and in the calibration bins.
+2. **Threshold by use case:** publish screening (high recall, threshold ~0.5) and referral (high precision, threshold 0.85) operating points side by side, with the expected misses named.
+3. **Calibration on more data:** re-check the reliability bins on a larger test set; the 0.1–0.2 bin (106 patients) is the thinnest evidence in the table.
+4. **Missing-BMI study:** test whether the 201-patient no-BMI group needs its own model, given its 0.199 stroke rate.
+5. **Better features:** add interactions (age × hypertension, glucose × BMI) and test whether average precision moves above 0.25.
+6. **Fairness:** check recall by sex and age band before any screening use.
+
+## 11. References
+
+- Healthcare stroke file `healthcare-dataset-stroke-data.csv` (5,110 patients, 10 record fields, target `stroke`). (Data provenance; the file used here is shipped as a local CSV alongside the notebook.)
+- Scikit-learn — LogisticRegression, KNeighborsClassifier, RandomForestClassifier, CalibratedClassifierCV, StratifiedKFold, Brier score, reliability analysis.
+- XGBoost — gradient-boosted trees (XGBClassifier).
+- LightGBM — gradient-boosted trees (LGBMClassifier).
+- NumPy / pandas / Matplotlib / Seaborn — numerical work, data handling and figures.
+
+## 12. Reproducibility
+
+- **Notebook:** `11-stroke-healthcare-github.ipynb` — 34 code cells, all executed with stored outputs (execution counts 1–34, 0 errors). Run top to bottom; it regenerates `results_summary.csv`.
+- **Files needed in the same folder:** `healthcare-dataset-stroke-data.csv` (5,110 rows). The notebook loads local files only — no download step and no external data path.
+- **Environment:** Python 3.12.3; NumPy, pandas, Matplotlib, Seaborn, scikit-learn, XGBoost, LightGBM. Random seeds are fixed (`random_state=42`) for the split, CV folds and the models, so a rerun gives the same numbers.
+- **Split rule (exact):** stratified 80/20 split, `random_state=42`, before any preprocessing. Train 4,088 rows, test 1,022 rows (50 strokes).
+- **Expected outputs:** logistic regression test accuracy 0.7681, stroke recall 0.82, ROC-AUC 0.8473, average precision 0.2507; tuned threshold 0.85 gives accuracy 0.9247, F1 0.3186; XGBoost tuned threshold 0.60 gives F1 0.3386; Brier 0.1586 uncalibrated → 0.0411 calibrated; final demo 2/3 CORRECT (row #33 WRONG).
+- **Figures:** all figures in `figures/` are the notebook's own stored plot outputs, extracted unchanged.
