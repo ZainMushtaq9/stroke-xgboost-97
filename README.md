@@ -1,73 +1,42 @@
-# Stroke Prediction — XGBoost %97
-An ML notebook, with a full 30-cell EDA,
-model training and honest validation of the 97% claim on a small,
-strongly imbalanced test set.
-Training and results follow the baseline (same 80/20 split, seed 0,
-same BMI mean-fill, same LabelEncoder + one-hot pipeline, SMOTE on the
-training set only, same 9 models and GridSearchCV tuning). Only the
-variable names were renamed consistently throughout the notebook, 30 EDA
-cells (EDA 1–30) were added, and a dummy/majority baseline, a learning
-curve, a feature-importance table and a fairness check by age and sex were
-added. No new models were added and nothing in the training pipeline was
-changed, except removing a `matplotlib.use("Agg")` override so the
-figure-only cells embed their charts in the notebook outputs (see
-`REPORT.md` §1).
-- **Dataset:** Healthcare Dataset Stroke Data — 5,110 rows, 12 columns, target `stroke` (no stroke 4,861 / stroke 249, 4.87%)
-- **Notebook:** `stroke-xgboost-97.ipynb` (55 code cells, 0 markdown cells, executed, no errors)
-- **Full report:** `REPORT.md`
-## Results (verified, test set n=1,022, 54 stroke cases, seed 0)
-These numbers were produced by running the code. The closest number to
-97% in this run is the XGBoost 10-fold CV mean accuracy, **0.9697** — but
-that CV is measured on the SMOTE-balanced training set, not on real patients.
-| Model | Test accuracy | 10-fold CV mean | ROC-AUC | Precision (stroke) | Recall (stroke) | F1 (stroke) |
+# Stroke Prediction from Healthcare Records
+
+Predict stroke from 10 healthcare-record fields (5,110 patients, only 249 strokes) — ranked by average precision, with missing BMI kept as signal and probabilities calibrated.
+
+## Results
+
+| Model | Test accuracy | Precision | Recall (stroke) | F1 | ROC-AUC | Avg precision |
 |---|---|---|---|---|---|---|
-| XGBoost | **0.9452** | 0.9697 | 0.5339 | 0.4000 | 0.0741 | 0.1250 |
-| Random Forest | 0.9442 | 0.9716 | 0.5159 | 0.2857 | 0.0370 | 0.0656 |
-| AdaBoost | 0.9012 | 0.9418 | 0.5544 | 0.1385 | 0.1667 | 0.1513 |
-| Decision Tree | 0.8973 | 0.9493 | 0.5786 | 0.1600 | 0.2222 | 0.1860 |
-| Bernoulli NB | 0.8444 | 0.8709 | 0.6468 | 0.1523 | 0.4259 | 0.2244 |
-| k-NN | 0.8180 | 0.8912 | 0.6766 | 0.1489 | 0.5185 | 0.2314 |
-| Logistic Regression | 0.7769 | 0.7863 | 0.7511 | 0.1548 | 0.7222 | 0.2549 |
-| SVM | 0.7211 | 0.7850 | 0.7391 | 0.1310 | 0.7593 | 0.2234 |
-| Gaussian NB | 0.3317 | 0.6450 | 0.6297 | 0.0709 | 0.9630 | 0.1321 |
-The ROC-AUC column is the computation on hard class
-predictions (see `REPORT.md` §6.3) — only the tuned XGBoost's 0.7946 is
-probability-based.
-**Tuned XGBoost** (`learning_rate=0.1`, `eval_metric="error"`): test accuracy
-**0.9452**, stroke precision 0.4000, stroke recall 0.0741, stroke F1 0.1250,
-ROC-AUC **0.7946**. Confusion matrix (rows = true, columns = predicted):
-[[962, 6], [50, 4]] — it finds 4 of the 54 stroke cases and misses 50.
-**Read the 97% with care — and read the accuracy with care.** The
-do-nothing dummy baseline (predict "no stroke" for everyone) scores
-**0.9472 accuracy on the same test set, higher than every model**, with
-0.0000 recall. Accuracy is the wrong headline when 95% of patients had no
-stroke. The honest headline is stroke recall: XGBoost finds 4/54, the
-Decision Tree 12/54, Logistic Regression 39/54. No model here is a usable
-stroke detector. Strongest signals: age (stroke rate 0.13% at 0–30 →
-20.65% at 76+), glucose above 181 (13.55%), hypertension + heart disease
-together (20.31%).
-![Target balance](outputs/figures/eda05_target_balance.png)
-![Stroke rate by age band](outputs/figures/eda20_age_bands.png)
-![Confusion matrices, all 9 models](outputs/figures/confusion_matrices.png)
-![ROC curves, all 9 models](outputs/figures/roc_curves.png)
-![Tuned XGBoost confusion matrix](outputs/figures/xgb_confusion_matrix.png)
-## What's inside
-- `stroke-xgboost-97.ipynb` — clean notebook: 55 code cells only (0 markdown cells), 30 EDA code cells (EDA 1–EDA 30),
-source preprocessing (BMI mean-fill, LabelEncoder, one-hot, SMOTE on train only), 9 models + GridSearchCV tuning, tuned XGBoost,
-validation (CV, confusion matrices, ROC, classification report, feature importance, learning curve, fairness check)
-- `data/healthcare-dataset-stroke-data.csv` — dataset (5,110 rows)
-- `outputs/figures/` — 30 PNG charts
-- `outputs/tables/` — 23 CSV tables (model comparison, CV, tuning results, classification report, dummy baseline, fairness, …)
-## How to run
-```bash
-cd 11-stroke-xgboost-97
-~/workspace/venv_nb/bin/python -m nbconvert --to notebook --execute \
-stroke-xgboost-97.ipynb \
---output stroke-xgboost-97.ipynb \
---ExecutePreprocessor.timeout=7200
-```
-Runs in about 10 minutes on a quiet machine and up to about 40 minutes
-depending on machine load (GridSearchCV on 4 models is the slow part;
-keep the per-cell timeout at 7200 seconds — a run under heavy load hit a
-3,600-second per-cell timeout in the GridSearchCV cell) and regenerates
-`outputs/figures/` and `outputs/tables/`.
+| Logistic Regression | 0.7681 | 0.1524 | 0.8200 | 0.2571 | 0.8473 | 0.2507 |
+| XGBoost | 0.8200 | 0.1716 | 0.7000 | 0.2756 | 0.8407 | 0.2461 |
+| LightGBM | 0.9325 | 0.2683 | 0.2200 | 0.2418 | 0.8161 | 0.1877 |
+| Random Forest | 0.9491 | 0.0000 | 0.0000 | 0.0000 | 0.8076 | 0.1681 |
+| kNN (k=5) | 0.9442 | 0.0000 | 0.0000 | 0.0000 | 0.6471 | 0.0839 |
+| Logistic Regression (tuned thr 0.85) | 0.9247 | 0.2857 | 0.3600 | 0.3186 | 0.8473 | 0.2507 |
+| XGBoost (tuned thr 0.60) | 0.8777 | 0.2302 | 0.6400 | 0.3386 | 0.8407 | 0.2461 |
+
+- Test set: **1,022 held-out patients** (50 strokes).
+- Ranked by accuracy, Random Forest (0.9491) would "win" while catching zero strokes. Ranked by average precision, logistic regression leads (CV 0.2439, test 0.2507).
+- Best test F1: **XGBoost at tuned threshold 0.60 (0.3386)**.
+- Calibration: Brier score **0.1586 → 0.0411** after Platt scaling; reliability bins track the diagonal.
+- Train–test gap for logistic regression: **−0.0100** (no overfitting); LightGBM and Random Forest memorised the training strokes (train recall 1.0000 vs test 0.22 / 0.00).
+- Final live demo in the notebook: **2/3 CORRECT** — test row #33, a real stroke patient at P(stroke)=0.830, is missed because the tuned threshold is 0.85. The miss is reported exactly.
+
+## Data
+
+Healthcare stroke file `healthcare-dataset-stroke-data.csv`: 5,110 patients, 249 strokes (4.87%), 0 exact duplicates. BMI missing in 201 rows — and those patients have a 0.199 stroke rate vs 0.043 for the rest, so missingness is kept as a flag (`bmi_was_missing`) and BMI is filled inside the pipeline, never before the split. Engineered features: vascular risk count (stroke rate 0.013 at count 0 → 0.259 at count 4), glucose × BMI, ordered age band.
+
+![Calibration plot (test set)](figures/calibration-plot-titled.png)
+
+![Confusion matrices for all five models](figures/confusion-matrices.png)
+
+![XGBoost feature importance (top 10)](figures/feature-importance-xgb.png)
+
+## Files
+
+- `11-stroke-healthcare-github.ipynb` — the full analysis, 34 code cells, executed with stored outputs (0 errors). Loads the local CSV, engineers the risk features, ranks five models by average precision, tunes thresholds out-of-fold, calibrates the best model, and evaluates.
+- `REPORT.md` — the complete report: gap, innovation, methodology, dataset, results, validation, prediction demo, future plan, references, and rerun notes.
+- `figures/` — the notebook's own plot outputs: calibration plot, confusion matrices, and feature importance for Random Forest, XGBoost and LightGBM.
+
+## Rerunning
+
+Python 3.12.3 with NumPy, pandas, Matplotlib, Seaborn, scikit-learn, XGBoost and LightGBM. Place `healthcare-dataset-stroke-data.csv` in the same folder as the notebook and run it top to bottom — it regenerates `results_summary.csv`. All random seeds are fixed (`random_state=42`), so a rerun gives the same numbers.
